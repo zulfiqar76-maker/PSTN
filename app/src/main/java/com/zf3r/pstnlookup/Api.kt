@@ -103,6 +103,9 @@ class Api(private val store: SecureStore) {
 
     suspend fun status(): ApiResponse = call("device_status", null, auth = true)
 
+    suspend fun bot(text: String): ApiResponse =
+        call("bot", JSONObject().put("text", text), auth = true)
+
     suspend fun lookup(pstn: String): ApiResponse =
         call("pstn_lookup", JSONObject().put("pstn", pstn), auth = true)
 

@@ -23,7 +23,7 @@ class SecureStore(context: Context) {
 
     var baseUrl: String
         get() = prefs.getString("base_url", DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
-        set(v) = prefs.edit().putString("base_url", v.trim()).apply()
+        set(v) = prefs.edit().putString("base_url", normalizeBase(v)).apply()
 
     var apiPath: String
         get() = prefs.getString("api_path", DEFAULT_API_PATH) ?: DEFAULT_API_PATH
@@ -91,5 +91,23 @@ class SecureStore(context: Context) {
         private const val ALIAS = "pstn_device_secret"
         const val DEFAULT_BASE_URL = "https://busmd.zf3r.com"
         const val DEFAULT_API_PATH = "/api"
+
+        /**
+         * Accepts what people paste: "busmd.zf3r.com", "https://busmd.zf3r.com/",
+         * or a full page address such as "https://busmd.zf3r.com/pstn_lookup.php".
+         * Returns scheme + host (+ any folder), without a trailing slash or file name.
+         */
+        fun normalizeBase(raw: String): String {
+            var s = raw.trim()
+            if (s.isEmpty()) return DEFAULT_BASE_URL
+            if (!s.contains("://")) s = "https://$s"
+            s = s.trimEnd('/')
+            val hostStart = s.indexOf("://") + 3
+            val lastSlash = s.lastIndexOf('/')
+            if (s.endsWith(".php", ignoreCase = true) && lastSlash >= hostStart) {
+                s = s.substring(0, lastSlash)
+            }
+            return s.trimEnd('/')
+        }
     }
 }

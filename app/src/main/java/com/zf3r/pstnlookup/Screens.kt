@@ -1,31 +1,37 @@
 package com.zf3r.pstnlookup
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -40,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,7 +61,7 @@ fun AppRoot(vm: AppViewModel) {
     MaterialTheme(colorScheme = lightColorScheme(primary = Green)) {
         var showSettings by remember { mutableStateOf(false) }
 
-        Scaffold(topBar = { Bar(vm, onSettings = { showSettings = true }) }) { pad ->
+        Scaffold(topBar = { Bar(onSettings = { showSettings = true }) }) { pad ->
             Column(
                 Modifier
                     .padding(pad)
@@ -64,7 +72,7 @@ fun AppRoot(vm: AppViewModel) {
                 when (vm.stage) {
                     Stage.SETUP -> SetupScreen(vm)
                     Stage.WAITING -> WaitingScreen(vm)
-                    Stage.SEARCH -> SearchScreen(vm)
+                    Stage.SEARCH -> ChatScreen(vm)
                 }
             }
         }
@@ -75,7 +83,7 @@ fun AppRoot(vm: AppViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bar(vm: AppViewModel, onSettings: () -> Unit) {
+private fun Bar(onSettings: () -> Unit) {
     TopAppBar(
         title = { Text("PSTN Lookup") },
         actions = { TextButton(onClick = onSettings) { Text("Settings") } },
@@ -96,9 +104,17 @@ private fun MessageBanner(text: String, onDismiss: () -> Unit) {
 private fun SetupScreen(vm: AppViewModel) {
     var cell by rememberSaveable { mutableStateOf("") }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Image(
+            painter = painterResource(R.drawable.zf3r_logo),
+            contentDescription = "ZF3R",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth(0.6f)
+                .align(Alignment.CenterHorizontally),
+        )
         Text("Register this device", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(
-            "Enter the cell number registered for you in the portal. A 6-digit code is sent to it by SMS. " +
+            "Enter the cell number registered for you in the portal. A 6-digit code is sent to it. " +
                 "Give the code to the admin to approve this device.",
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -115,7 +131,6 @@ private fun SetupScreen(vm: AppViewModel) {
             if (vm.loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
             else Text("Request approval")
         }
-        Text("Server: ${vm.baseUrl}", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -130,7 +145,7 @@ private fun WaitingScreen(vm: AppViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Waiting for admin approval", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(
-            "A 6-digit code was sent by SMS to your number. Read it to the admin; they enter it to approve this device. " +
+            "A 6-digit code was sent to your number. Read it to the admin; they enter it to approve this device. " +
                 "This screen updates by itself once approved. The code expires after 10 minutes.",
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -146,68 +161,125 @@ private fun WaitingScreen(vm: AppViewModel) {
     }
 }
 
+private val QuickReplies = listOf(
+    "Statement" to "1",
+    "PSTN" to "2",
+    "Order" to "3",
+    "Devices" to "4",
+    "Summary" to "5",
+    "Menu" to "/menu",
+)
+
+/** The one screen for approved devices: type a PSTN number or use the buttons. */
 @Composable
-private fun SearchScreen(vm: AppViewModel) {
-    var pstn by rememberSaveable { mutableStateOf("") }
+private fun ChatScreen(vm: AppViewModel) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    // Opening menu (nothing is shown as sent by the user).
+    LaunchedEffect(Unit) {
+        if (vm.chat.isEmpty()) vm.sendChat("/menu", showUser = false)
+    }
+    // Keep the newest message in view.
+    LaunchedEffect(vm.chat.size, vm.botBusy) {
+        val n = vm.chat.size + if (vm.botBusy) 1 else 0
+        if (n > 0) listState.animateScrollToItem(n - 1)
+    }
+
+    fun send() {
+        val t = input.trim()
+        if (t.isEmpty()) return
+        vm.sendChat(t)
+        input = ""
+    }
+
     Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(vm.chat) { m -> Bubble(m) }
+            if (vm.botBusy) {
+                item {
+                    Text("Typing…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            QuickReplies.forEach { (label, payload) ->
+                OutlinedButton(
+                    onClick = { vm.sendChat(payload, label) },
+                    enabled = !vm.botBusy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) { Text(label) }
+            }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                value = pstn,
-                onValueChange = { pstn = it },
-                label = { Text("Enter PSTN Number") },
+                value = input,
+                onValueChange = { if (it.length <= 100) input = it },
+                label = { Text("PSTN number or message") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { vm.search(pstn) }),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { vm.search(pstn) }, enabled = !vm.loading) { Text("Search") }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (vm.loading) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            itemsIndexed(vm.results) { i, r ->
-                ResultCard(r, if (vm.results.size > 1) "Record ${i + 1} of ${vm.results.size}" else null)
-            }
+            Button(onClick = { send() }, enabled = !vm.botBusy && input.isNotBlank()) { Text("Send") }
         }
     }
 }
 
 @Composable
-private fun ResultCard(r: PstnResult, title: String?) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            if (title != null) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Green)
-                Spacer(Modifier.height(6.dp))
-            }
-            r.rows().forEachIndexed { idx, (label, value) ->
-                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyLarge)
+private fun Bubble(m: ChatMsg) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (m.fromUser) Green else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    m.text,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
     }
 }
 
+/**
+ * The stored server address is never shown. The box is always blank; typing a new
+ * address and saving replaces the stored one, and the box is blank again next time.
+ */
 @Composable
 private fun SettingsDialog(vm: AppViewModel, onClose: () -> Unit) {
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { vm.cancelSettings(); onClose() },
         title = { Text("Settings") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
-                    value = vm.baseUrl, onValueChange = { vm.baseUrl = it },
-                    label = { Text("Server URL (https://…)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    "Enter a new server address only if it has changed. Leave blank to keep the current one.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
-                    value = vm.apiPath, onValueChange = { vm.apiPath = it },
-                    label = { Text("API path") }, singleLine = true,
+                    value = vm.newAddress,
+                    onValueChange = { vm.newAddress = it },
+                    label = { Text("New server address") },
+                    singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -220,6 +292,6 @@ private fun SettingsDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = { vm.saveSettings(); onClose() }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { vm.cancelSettings(); onClose() }) { Text("Cancel") } },
     )
 }

@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 
 enum class Stage { SETUP, WAITING, SEARCH }
 
+data class ChatMsg(val fromUser: Boolean, val text: String)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SecureStore(app)
@@ -29,8 +31,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var userName by mutableStateOf(store.userName)
         private set
 
-    var baseUrl by mutableStateOf(store.baseUrl)
-    var apiPath by mutableStateOf(store.apiPath)
+    var chat by mutableStateOf<List<ChatMsg>>(emptyList())
+        private set
+    var botBusy by mutableStateOf(false)
+        private set
+
+    /** Settings box for a NEW server address. Always starts blank; the stored address is never shown. */
+    var newAddress by mutableStateOf("")
 
     /** Last number the user typed at setup, so Resend can reuse it for this session. */
     private var lastCell: String = ""
@@ -42,13 +49,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> Stage.SETUP
     }
 
+    /** Saves the new address if one was typed, then clears the box so it is hidden again. */
     fun saveSettings() {
-        store.baseUrl = baseUrl
-        store.apiPath = apiPath
-        baseUrl = store.baseUrl
-        apiPath = store.apiPath
-        message = api.configProblem() ?: "Settings saved."
+        val typed = newAddress.trim()
+        if (typed.isEmpty()) return
+        val n = SecureStore.normalizeBase(typed)
+        if (!n.startsWith("https://", ignoreCase = true) || n.length < 12) {
+            newAddress = ""
+            message = "Address must start with https://"
+            return
+        }
+        store.baseUrl = n
+        newAddress = ""
+        message = "Server address updated."
     }
+
+    fun cancelSettings() { newAddress = "" }
 
     fun dismissMessage() { message = null }
 
@@ -56,8 +72,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun register(cell: String) {
         val digits = cell.filter { it.isDigit() }
         if (digits.length < 10) { message = "Enter your full cell number."; return }
-        store.baseUrl = baseUrl
-        store.apiPath = apiPath
         api.configProblem()?.let { message = it; return }
 
         lastCell = cell.trim()
@@ -141,14 +155,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Send a message to the assistant (same logic as the old WhatsApp bot).
+     * [showUser] false = send silently (used to fetch the opening menu).
+     */
+    fun sendChat(text: String, label: String = text, showUser: Boolean = true) {
+        val t = text.trim()
+        if (t.isEmpty() || botBusy) return
+        if (showUser) chat = chat + ChatMsg(true, label.trim())
+        viewModelScope.launch {
+            botBusy = true
+            val r = api.bot(t)
+            botBusy = false
+            when {
+                r.code == 200 ->
+                    chat = chat + ChatMsg(false, r.json?.optString("reply").orEmpty().ifBlank { "No reply." })
+                r.code == 429 -> chat = chat + ChatMsg(false, r.message ?: "Too many requests. Try again in a minute.")
+                r.code == 401 -> blocked("This device is no longer recognised. Register again.")
+                r.code == 403 && r.error == "revoked" -> blocked("This device was revoked by the admin.")
+                r.code == 403 && r.error == "user_inactive" -> blocked("Your account is not active.")
+                r.code == 403 && r.error == "pending" -> { store.state = "pending"; stage = Stage.WAITING }
+                r.code == 0 -> chat = chat + ChatMsg(false, r.networkError ?: "Cannot reach the server.")
+                else -> chat = chat + ChatMsg(false, r.message ?: "Request failed (${r.code}).")
+            }
+        }
+    }
+
+    fun clearChat() { chat = emptyList() }
+
     fun resetDevice() {
         store.clearDevice()
+        chat = emptyList()
         results = emptyList(); searched = false; userName = ""
         stage = Stage.SETUP; message = null
     }
 
     private fun blocked(msg: String) {
         store.clearDevice()
+        chat = emptyList()
         results = emptyList(); searched = false
         stage = Stage.SETUP; message = msg
     }
