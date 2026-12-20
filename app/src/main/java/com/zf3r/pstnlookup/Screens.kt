@@ -1,5 +1,6 @@
 package com.zf3r.pstnlookup
 
+import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -239,6 +241,7 @@ private fun ChatScreen(vm: AppViewModel) {
 
 @Composable
 private fun Bubble(m: ChatMsg) {
+    val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start,
@@ -248,13 +251,27 @@ private fun Bubble(m: ChatMsg) {
             color = if (m.fromUser) Green else MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
-            SelectionContainer {
-                Text(
-                    m.text,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                SelectionContainer {
+                    Text(
+                        m.text,
+                        color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (!m.fromUser) {
+                    // Opens the Android share sheet: WhatsApp or any other app the user picks.
+                    TextButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, m.text)
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share via"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    ) { Text("Share") }
+                }
             }
         }
     }
